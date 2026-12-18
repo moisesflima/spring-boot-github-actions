@@ -1,0 +1,61 @@
+name: Deploy to Kubernetes
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+      image-tag:
+        description: 'Docker image tag to deploy'
+        required: true
+        type: string
+  release:
+    types: [published]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'staging' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/k8s-set-context@v4
+        with:
+          kubeconfig: ${{ secrets.KUBECONFIG }}
+
+      - name: Set image tag
+        id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "tag=${{ github.event.release.tag_name }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=${{ github.event.inputs.image-tag }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update deployment image
+        run: |
+          kubectl set image deployment/spring-boot-app \
+            spring-boot-app=${{ secrets.REGISTRY }}/spring-boot-app:${{ steps.vars.outputs.tag }} \
+            -n ${{ github.event.inputs.environment || 'staging' }}
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/spring-boot-app \
+            -n ${{ github.event.inputs.environment || 'staging' }} \
+            --timeout=300s
+
+      - name: Verify deployment
+        run: |
+          kubectl get pods -l app=spring-boot-app \
+            -n ${{ github.event.inputs.environment || 'staging' }}
